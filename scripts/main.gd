@@ -1390,8 +1390,57 @@ func _refresh_scripted_orbits(changed: SpaceBody) -> void:
 			continue
 		if s.orbit_parent == changed:
 			if changed.is_star and not s.is_star:
-				continue
-			s.orbit_speed = _circular_speed(changed.mass, s.orbit_radius) / s.orbit_radius
+				# Планета вокруг звезды: при росте массы звезды планета не может остаться на той же орбите.
+				# Сохраняем текущее положение и скорость относительно звезды, пересчитываем элементы орбиты.
+				var r_vec := s.position - changed.position
+				var v_vec := s.velocity - changed.velocity
+				var r_len := r_vec.length()
+				if r_len > 0.001:
+					var mu := G * changed.mass
+					var v2 := v_vec.length_squared()
+					var r_eff := sqrt(r_len * r_len + SOFTENING)
+					var energy := 0.5 * v2 - mu / r_eff
+					if energy < -0.000001:
+						var a_new := -mu / (2.0 * energy)
+						var h := absf(r_vec.x * v_vec.y - r_vec.y * v_vec.x)
+						var e2 := 1.0 + (2.0 * energy * h * h) / (mu * mu)
+						var e_new := sqrt(clampf(e2, 0.0, 0.98 * 0.98))
+						var h_z := r_vec.x * v_vec.y - r_vec.y * v_vec.x
+						var e_vec_x := (v_vec.y * h_z) / mu - r_vec.x / r_len
+						var e_vec_y := (-v_vec.x * h_z) / mu - r_vec.y / r_len
+						var e_mag := sqrt(e_vec_x * e_vec_x + e_vec_y * e_vec_y)
+						var periapsis := 0.0
+						if e_mag > 0.0001:
+							periapsis = atan2(e_vec_y, e_vec_x)
+						var nu := 0.0
+						if e_mag > 0.0001:
+							var dot := (e_vec_x * r_vec.x + e_vec_y * r_vec.y) / (e_mag * r_len)
+							dot = clampf(dot, -1.0, 1.0)
+							var cross := e_vec_x * r_vec.y - e_vec_y * r_vec.x
+							nu = atan2(cross, dot)
+						var e_for_ea := clampf(e_new, 0.0, 0.999)
+						var cos_e := (e_for_ea + cos(nu)) / (1.0 + e_for_ea * cos(nu))
+						cos_e = clampf(cos_e, -1.0, 1.0)
+						var E_anom := acos(cos_e)
+						if sin(nu) < 0.0:
+							E_anom = TAU - E_anom
+						var mean_anom := fposmod(E_anom - e_for_ea * sin(E_anom), TAU)
+						var mean_motion := sqrt(mu / pow(a_new, 3.0))
+						var a_clamped := clampf(a_new, changed.radius + s.radius + 4.0, 1e6)
+						s.orbit_radius = a_clamped
+						s.orbit_eccentricity = e_new
+						s.orbit_periapsis = periapsis
+						s.orbit_angle = mean_anom
+						s.orbit_speed = mean_motion
+						var state := _scripted_orbit_state(s.orbit_radius, s.orbit_eccentricity, s.orbit_periapsis, s.orbit_angle, s.orbit_speed)
+						s.position = changed.position + state["pos"]
+						s.velocity = changed.velocity + state["vel"]
+					else:
+						s.orbit_speed = _circular_speed(changed.mass, s.orbit_radius) / s.orbit_radius
+				else:
+					s.orbit_speed = _circular_speed(changed.mass, s.orbit_radius) / s.orbit_radius
+			else:
+				s.orbit_speed = _circular_speed(changed.mass, s.orbit_radius) / s.orbit_radius
 		elif changed.is_star and s.is_star and s.orbit_parent == null:
 			s.orbit_speed = sqrt(G * total_star_mass / pow(s.orbit_radius, 3.0))
 
